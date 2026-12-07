@@ -210,6 +210,7 @@ struct wdc_server {
 	uint32_t serial;
 	uint32_t next_window_id;
 	struct wl_list windows; /* every xdg_surface, whatever its role */
+	struct wl_event_source *resize_timer;
 	struct wl_list popups;  /* most recent first, for grab lookup */
 	struct wl_list subsurfaces; /* every wl_subsurface, for lookup by id */
 
@@ -365,6 +366,14 @@ struct wdc_xdg_surface {
 
 	/* The size this window is configured at. */
 	int32_t cfg_width, cfg_height;
+	/*
+	 * The shell is resizing it. GTK 4 takes a configured size as an upper
+	 * bound and keeps the size it remembers when that is smaller, so a
+	 * window could be made narrower and never larger; with the resizing
+	 * state it takes the size as given. The state is dropped again a
+	 * moment after the last size, as a compositor does when a drag ends.
+	 */
+	bool resizing;
 
 	/* set_window_geometry: the window without its shadow margins. */
 	bool has_geometry;
@@ -1332,6 +1341,10 @@ static void toplevel_send_configure(struct wdc_toplevel *toplevel) {
 	wl_array_init(&states);
 	uint32_t *s = wl_array_add(&states, sizeof *s);
 	if (s) *s = XDG_TOPLEVEL_STATE_ACTIVATED;
+	if (xdg->resizing) {
+		s = wl_array_add(&states, sizeof *s);
+		if (s) *s = XDG_TOPLEVEL_STATE_RESIZING;
+	}
 
 	xdg_toplevel_send_configure(toplevel->resource, xdg->cfg_width,
 		xdg->cfg_height, &states);
@@ -3516,6 +3529,20 @@ static struct wdc_popup *grabbing_popup(struct wdc_server *server) {
 	return NULL;
 }
 
+/* The resize is over: the same size once more, without the resizing state. */
+static int handle_resize_done(void *data) {
+	struct wdc_server *server = data;
+	struct wdc_xdg_surface *xdg;
+	wl_list_for_each(xdg, &server->windows, link) {
+		if (!xdg->resizing || !xdg->toplevel) continue;
+		xdg->resizing = false;
+		toplevel_send_configure(xdg->toplevel);
+		if (xdg->resource)
+			xdg_surface_send_configure(xdg->resource, next_serial(server));
+	}
+	return 0;
+}
+
 static void handle_ipc_message(uint8_t type, const uint8_t *payload, size_t len,
 		void *user) {
 	struct wdc_server *server = user;
@@ -3574,6 +3601,16 @@ static void handle_ipc_message(uint8_t type, const uint8_t *payload, size_t len,
 		xdg->cfg_width = w;
 		xdg->cfg_height = h;
 		logdbg("w%u configure %dx%d", xdg->id, w, h);
+		/* Only for a size the person chose: an echo is the window's own. */
+		if (!xdg->xwin && !(flags & IPC_CONFIGURE_ECHO)) {
+			xdg->resizing = true;
+			if (!server->resize_timer) {
+				server->resize_timer = wl_event_loop_add_timer(server->loop,
+					handle_resize_done, server);
+			}
+			if (server->resize_timer)
+				wl_event_source_timer_update(server->resize_timer, 300);
+		}
 		toplevel_send_configure(toplevel);
 		/* A toplevel configure is only complete with its xdg_surface half. */
 		if (xdg->resource)
