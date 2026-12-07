@@ -2462,6 +2462,50 @@ static void seat_key(struct wdc_server *server, uint32_t key, bool pressed) {
 	seat_send_modifiers(server);
 }
 
+/** Replaces the keymap with one the browser sent, and tells every keyboard.
+ * Keys held across the change are pressed again in the new state, so a
+ * modifier that is down stays down. */
+static void seat_set_keymap(struct wdc_server *server, const char *text) {
+	struct wdc_seat *seat = &server->seat;
+	struct xkb_keymap *keymap = xkb_keymap_new_from_string(seat->xkb, text,
+		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (!keymap) {
+		logmsg("keymap from the browser does not compile; keeping the old one");
+		return;
+	}
+	char *string = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+	struct xkb_state *state = xkb_state_new(keymap);
+	if (!string || !state) {
+		free(string);
+		if (state) xkb_state_unref(state);
+		xkb_keymap_unref(keymap);
+		return;
+	}
+	xkb_state_unref(seat->xkb_state);
+	xkb_keymap_unref(seat->keymap);
+	free(seat->keymap_string);
+	seat->keymap = keymap;
+	seat->xkb_state = state;
+	seat->keymap_string = string;
+	seat->keymap_size = strlen(string) + 1;
+
+	uint32_t *key;
+	wl_array_for_each(key, &seat->pressed) {
+		xkb_state_update_key(seat->xkb_state, *key + 8, XKB_KEY_DOWN);
+	}
+
+	struct wl_resource *keyboard;
+	wl_resource_for_each(keyboard, &seat->keyboards) {
+		int fd = keymap_fd(seat);
+		if (fd < 0) continue;
+		wl_keyboard_send_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd,
+			(uint32_t)seat->keymap_size);
+		close(fd);
+	}
+	seat_send_modifiers(server);
+	logmsg("keymap replaced by the browser's (%zu bytes)", seat->keymap_size);
+}
+
 static void seat_keyboard_enter(struct wdc_server *server,
 		struct wdc_surface *surface) {
 	struct wdc_seat *seat = &server->seat;
@@ -3749,6 +3793,16 @@ static void handle_ipc_message(uint8_t type, const uint8_t *payload, size_t len,
 		logdbg("clipboard: %zu bytes from the browser", len);
 		offer_selection_to_all(server);
 		if (server->xwm && !x_has_it) xwm_set_clipboard(server->xwm, text, len);
+		break;
+	}
+
+	case IPC_KEYMAP: {
+		char *text = malloc(len + 1);
+		if (!text) return;
+		memcpy(text, payload, len);
+		text[len] = '\0';
+		seat_set_keymap(server, text);
+		free(text);
 		break;
 	}
 
