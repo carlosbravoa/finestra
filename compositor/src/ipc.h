@@ -48,6 +48,8 @@
 #define IPC_FOCUS     'G' /* id u32, focused u8                              */
 #define IPC_RESYNC    'Q' /* — announce every surface again, each window whole */
 #define IPC_PASTE     'Y' /* utf-8 — the browser's clipboard, for the app     */
+#define IPC_KEYMAP    'J' /* utf-8 — an xkb keymap (text v1) that replaces the */
+                          /* one in use, e.g. made from the person's layout   */
 
 /* IPC_POINTER kinds. Button events carry the browser's button index in `arg`;
  * axis events carry the axis in `arg` and the delta, in pixels, in `value`. */
