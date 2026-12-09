@@ -19,7 +19,7 @@
     "cve": "node packaging/cve-scan.mjs"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "typescript": "^7.0.2"
   },
   "engines": {
