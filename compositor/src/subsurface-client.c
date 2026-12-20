@@ -148,6 +148,51 @@ static const struct wl_pointer_listener pointer_listener = {
 	pointer_enter, pointer_leave, pointer_motion, pointer_button, pointer_axis,
 	pointer_frame, NULL, NULL, NULL, NULL, NULL};
 
+/*
+ * --copy: put text on the clipboard as soon as the window is up, and write
+ * to the file WD_TEST_CLIPBOARD what becomes of it — "owner" once the
+ * selection is set, "cancelled" when the compositor says somebody else has
+ * it. A toolkit that is never told keeps pasting its own old text.
+ */
+static bool copy;
+static struct wl_data_device_manager *data_manager;
+static struct wl_seat *the_seat;
+
+static void report_clipboard(const char *what) {
+	const char *path = getenv("WD_TEST_CLIPBOARD");
+	if (!path) return;
+	FILE *f = fopen(path, "w");
+	if (!f) return;
+	fputs(what, f);
+	fclose(f);
+}
+
+static void source_target(void *d, struct wl_data_source *s, const char *mime) {}
+static void source_send(void *d, struct wl_data_source *s, const char *mime,
+		int32_t fd) {
+	static const char text[] = "from-the-fixture";
+	if (write(fd, text, sizeof text - 1) < 0) perror("clipboard write");
+	close(fd);
+}
+static void source_cancelled(void *d, struct wl_data_source *s) {
+	report_clipboard("cancelled");
+	wl_data_source_destroy(s);
+}
+static const struct wl_data_source_listener source_listener = {
+	source_target, source_send, source_cancelled, NULL, NULL, NULL};
+
+static void copy_to_clipboard(void) {
+	if (!data_manager || !the_seat) return;
+	struct wl_data_source *source =
+		wl_data_device_manager_create_data_source(data_manager);
+	wl_data_source_add_listener(source, &source_listener, NULL);
+	wl_data_source_offer(source, "text/plain;charset=utf-8");
+	struct wl_data_device *device =
+		wl_data_device_manager_get_data_device(data_manager, the_seat);
+	wl_data_device_set_selection(device, source, 0);
+	report_clipboard("owner");
+}
+
 static void seat_capabilities(void *d, struct wl_seat *seat, uint32_t caps) {
 	if (caps & WL_SEAT_CAPABILITY_POINTER) {
 		wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer_listener, NULL);
@@ -230,6 +275,8 @@ static void surface_configure(void *data, struct xdg_surface *xdg,
 	wl_surface_damage_buffer(surface, 0, 0, width * scale, height * scale);
 	wl_surface_commit(surface);
 
+	if (copy && configures == 1) copy_to_clipboard();
+
 	if (brief && configures == 1) {
 		wl_display_flush(wl_proxy_get_display((struct wl_proxy *)surface));
 		usleep(500 * 1000);
@@ -253,6 +300,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 		struct wl_seat *seat = wl_registry_bind(registry, name,
 			&wl_seat_interface, version < 5 ? version : 5);
 		wl_seat_add_listener(seat, &seat_listener, NULL);
+		the_seat = seat;
 	} else if (!strcmp(interface, wl_output_interface.name)) {
 		the_output = wl_registry_bind(registry, name, &wl_output_interface,
 			version < 3 ? version : 3);
@@ -262,6 +310,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 		output_manager = wl_registry_bind(registry, name,
 			&zxdg_output_manager_v1_interface, version < 3 ? version : 3);
 		describe_output();
+	} else if (!strcmp(interface, wl_data_device_manager_interface.name)) {
+		data_manager = wl_registry_bind(registry, name,
+			&wl_data_device_manager_interface, 1);
 	} else if (!strcmp(interface, wp_viewporter_interface.name)) {
 		viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
 	}
@@ -280,6 +331,7 @@ int main(int argc, char **argv) {
 		else if (!strcmp(argv[i], "--hide")) hide = true;
 		else if (!strcmp(argv[i], "--brief")) brief = true;
 		else if (!strcmp(argv[i], "--viewport")) viewport = true;
+		else if (!strcmp(argv[i], "--copy")) copy = true;
 	}
 	struct wl_display *display = wl_display_connect(NULL);
 	if (!display) {

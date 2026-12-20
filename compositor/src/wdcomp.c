@@ -2847,6 +2847,21 @@ static bool is_text_mime(const char *mime) {
 
 static void offer_selection_to_all(struct wdc_server *server);
 
+/*
+ * The clipboard changes hands, and the source that had it is told. A toolkit
+ * that never hears `cancelled` goes on believing its own copy is the
+ * clipboard: it ignores the offer that follows and pastes what it copied
+ * before. Copy in a GTK application, copy somewhere else in the desktop,
+ * paste back in the application, and the old text came out — the new offer
+ * had been sent, correct in every byte, to a client with no reason to read it.
+ */
+static void selection_replace_source(struct wdc_server *server,
+		struct wl_resource *source) {
+	struct wl_resource *old = server->seat.selection_source;
+	server->seat.selection_source = source;
+	if (old && old != source) wl_data_source_send_cancelled(old);
+}
+
 /* One in-flight read of an application's selection. */
 struct wdc_selection_read {
 	struct wdc_server *server;
@@ -3395,7 +3410,7 @@ static void data_device_set_selection(struct wl_client *client,
 	if (!source) return;
 
 	/* The application owns the clipboard now; our own text steps aside. */
-	server->seat.selection_source = source;
+	selection_replace_source(server, source);
 	free(server->seat.offered);
 	server->seat.offered = NULL;
 	server->seat.offered_from_x = false;
@@ -3745,7 +3760,7 @@ static void handle_ipc_message(uint8_t type, const uint8_t *payload, size_t len,
 		free(server->seat.offered);
 		server->seat.offered = text;
 		server->seat.offered_from_x = x_has_it;
-		server->seat.selection_source = NULL;
+		selection_replace_source(server, NULL);
 		logdbg("clipboard: %zu bytes from the browser", len);
 		offer_selection_to_all(server);
 		if (server->xwm && !x_has_it) xwm_set_clipboard(server->xwm, text, len);
@@ -4306,7 +4321,7 @@ static void xwm_on_clipboard(void *data, const char *text, size_t len) {
 	free(server->seat.offered);
 	server->seat.offered = copy;
 	server->seat.offered_from_x = true;
-	server->seat.selection_source = NULL;
+	selection_replace_source(server, NULL);
 	logdbg("clipboard: %zu bytes from an X client", len);
 	if (server->ipc) ipc_send(server->ipc, IPC_COPY, copy, len, NULL, 0);
 	offer_selection_to_all(server);

@@ -971,6 +971,32 @@ if (subApp) {
     await sleep(300);
   }
 
+  // An application that has copied goes on believing it owns the clipboard
+  // until it is told otherwise. Never told, GTK ignored the browser's offer
+  // and pasted its own earlier text: copy in the application, copy anywhere
+  // else in the desktop, paste back, and the old text came out.
+  if (apps.some((a) => a.id === 'wd-test-copies') && process.env.WD_TEST_CLIPBOARD) {
+    const clipFile = process.env.WD_TEST_CLIPBOARD;
+    const clipState = () => { try { return fs.readFileSync(clipFile, 'utf8'); } catch { return ''; } };
+    try { fs.unlinkSync(clipFile); } catch { /* not there yet */ }
+    const cp = open('wayland', 'session', { appId: 'wd-test-copies', width: 320, height: 240 });
+    const owned = await until(() => clipState() === 'owner' &&
+      cp.data.some((d) => d.t === 'copy'), 8000);
+    check('text an application copies reaches the browser',
+      owned && cp.data.find((d) => d.t === 'copy')?.text === 'from-the-fixture',
+      JSON.stringify(cp.data.find((d) => d.t === 'copy')?.text ?? 'no copy'));
+    await sleep(300);
+    check('and the application is left as the clipboard\'s owner until something else is copied',
+      clipState() === 'owner', clipState() || 'no report');
+    ctl(cp, 'paste', { text: 'from-the-browser' });
+    const told = await until(() => clipState() === 'cancelled', 5000);
+    check('an application that had copied is told when the browser\'s clipboard replaces its own',
+      told, told ? '' : `the application still believes it is the ${clipState() || 'owner'}`);
+    check('with the session open throughout', !cp.closed, cp.error ?? 'open');
+    ws.send(JSON.stringify({ t: 'close', id: cp.id }));
+    await sleep(300);
+  }
+
   // libwayland destroys a dead client's resources in id order, wl_surface
   // before xdg_surface, and the compositor found the server through the
   // surface — so a helper that exited with its dialog up (zenity, for
