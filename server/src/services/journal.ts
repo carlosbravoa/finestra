@@ -450,10 +450,13 @@ export const journalService: Service = {
         throw new ServiceError('That field cannot be listed', 'EINVAL');
       }
       const scope = validScope(args?.scope);
-      const boot = validBoot(args?.boot);
+      // Checked, and then not passed on. A listing of values never was
+      // limited to a boot: journalctl took `-b` beside `-F` and ignored it,
+      // up to systemd 259.9, which refuses the pair instead — with exit
+      // status 0 and nothing on stdout, so the unit list was simply empty
+      // and nothing here could tell that from a journal with no units.
+      validBoot(args?.boot);
       const cmd = [...scopeArgs(scope), '--no-pager', '-F', field];
-      if (boot === 'this') cmd.push('-b');
-      else if (boot) cmd.push('-b', boot);
 
       const res = await run(cmd);
       if (res.code !== 0) {
