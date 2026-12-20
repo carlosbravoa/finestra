@@ -897,8 +897,12 @@ if (subApp) {
     const grew = await until(() => xg.data.some((d) => d.t === 'window' && d.title === 'X Fixture') && xg.frames.length > 0, 15000);
     const gMain = xg.data.find((d) => d.t === 'window' && d.title === 'X Fixture');
     if (grew) ctl(xg, 'pointer', { id: gMain.id, kind: 0, x: 300, y: 230, arg: 0, value: 0 });
-    const landed = grew && await until(() => fs.existsSync(xPointerFile) && fs.readFileSync(xPointerFile, 'utf8').trim(), 5000);
-    const where = landed ? fs.readFileSync(xPointerFile, 'utf8').trim() : '';
+    // Not the first report: X puts its pointer in the middle of the screen
+    // before anybody has moved it, so a window mapped there says "100 75"
+    // at birth, and that is not an answer to the question asked here.
+    const xWhere = () => { try { return fs.readFileSync(xPointerFile, 'utf8').trim(); } catch { return ''; } };
+    if (grew) await until(() => xWhere() === 'window 300 230', 5000);
+    const where = grew ? xWhere() : '';
     check('a pointer at 300,230 in an X window larger than the 200x150 output arrives at 300,230, not at the output\'s edge',
       where === 'window 300 230', where || (grew ? 'the application saw no pointer' : 'no window'));
     if (gMain) ctl(xg, 'closeWindow', { id: gMain.id });

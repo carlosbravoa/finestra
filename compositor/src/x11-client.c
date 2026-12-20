@@ -226,6 +226,24 @@ int main(int argc, char **argv) {
 				write_report("WD_TEST_XPOINTER", line);
 				break;
 			}
+			/*
+			 * Where the pointer is, not only where it entered. X puts its
+			 * pointer in the middle of the screen before anybody has moved
+			 * it, so a window mapped there is entered once at birth, and
+			 * the Xwayland in Ubuntu 26.04 since 2:24.1.10-1ubuntu0.1 no
+			 * longer sends a second EnterNotify when the compositor's own
+			 * wl_pointer.enter arrives: the pointer was already inside. The
+			 * position still arrives, as motion. Reporting the entry alone
+			 * read that as "the application saw no pointer".
+			 */
+			case XCB_MOTION_NOTIFY: {
+				xcb_motion_notify_event_t *e = (void *)ev;
+				if (e->event != main_win) break;
+				char line[64];
+				snprintf(line, sizeof line, "window %d %d", e->event_x, e->event_y);
+				write_report("WD_TEST_XPOINTER", line);
+				break;
+			}
 			case XCB_SELECTION_REQUEST:
 				answer_selection((xcb_selection_request_event_t *)ev);
 				break;
