@@ -4,6 +4,25 @@ What changed in each release, for someone deciding whether to update. The
 reasoning behind a change is in its commit; the failures that cost time are in
 `docs/`.
 
+## 0.4.3 — 2026-12-20
+
+- **Security: `ws` 8.23.2.** The WebSocket library is updated from 8.23.0.
+  The update corrects two faults that allowed a remote client to stop the
+  server: memory exhaustion (GHSA-rx28-c24h-x234) and an uncaught
+  exception (GHSA-w7p6-25gg-jppr). An install that is reachable only
+  through an SSH tunnel is exposed to clients that have already passed
+  the tunnel. An install configured with `--bind` is exposed to every
+  machine that can reach the address.
+- **Clipboard: paste after a copy in a Linux application.** Text copied
+  elsewhere in the desktop is now pasted in an application that had
+  copied text of its own before. Previously the application pasted its
+  own earlier text. Observed with GTK applications.
+- **System Manager: unit list in the log viewer.** The list of units was
+  empty on machines with systemd 259.9 or later, which includes Ubuntu
+  26.04 with current updates. The list is displayed again.
+- **Build tools.** Vite 8.4.2, concurrently 10.1.0, tsx 4.23.16 and
+  @types/node 26.6.12. No change to what is installed.
+
 ## 0.4.2 — 2026-11-21
 
 - **System Manager: Updates section.** Lists the packages for which a
